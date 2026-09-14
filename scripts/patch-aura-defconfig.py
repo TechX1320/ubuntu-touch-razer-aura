@@ -40,5 +40,12 @@ for key, value in settings.items():
     text = re.sub(rf"^{re.escape(key)}=.*\n", "", text, flags=re.M)
     text += f"{key}={value}\n"
 
+# Bring-up builds should retain warnings without failing the whole kernel build.
+# aura_defconfig enables this explicitly even though the Kconfig default is N.
+text = re.sub(r"^CONFIG_CC_WERROR=y\n", "", text, flags=re.M)
+text = re.sub(r"^CONFIG_CC_WERROR=.*\n", "", text, flags=re.M)
+text = re.sub(r"^# CONFIG_CC_WERROR is not set\n", "", text, flags=re.M)
+text += "# CONFIG_CC_WERROR is not set\n"
+
 path.write_text(text)
-print(f"Patched {path} with {len(settings)} Halium bring-up settings")
+print(f"Patched {path} with {len(settings)} Halium bring-up settings and disabled CONFIG_CC_WERROR")
