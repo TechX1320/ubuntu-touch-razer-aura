@@ -3,6 +3,7 @@ deviceinfo_manufacturer="Razer"
 deviceinfo_codename="aura"
 deviceinfo_arch="aarch64"
 deviceinfo_halium_version="9"
+deviceinfo_ubuntu_touch_release="24.04-2.x"
 
 deviceinfo_kernel_source="https://github.com/LineageOS/android_kernel_razer_sdm845.git"
 deviceinfo_kernel_source_branch="lineage-22.2"
