@@ -14,10 +14,11 @@ deviceinfo_kernel_clang_revision="r365631c"
 deviceinfo_kernel_image_name="Image.gz-dtb"
 
 # During bring-up we deliberately install Ubuntu Touch only to slot A.
-# Halium's initramfs needs systempart= when the Ubuntu rootfs is flashed to
-# the system partition instead of stored as /data/ubuntu.img. Keep this
-# pinned to system_a so slot B remains the Android fallback.
-deviceinfo_kernel_cmdline="androidboot.boot_devices=soc/1d84000.ufshc androidboot.configfs=true androidboot.console=ttyMSM0 androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.vbmeta.avb_version=1.0 console=ttyMSM0,115200n8 console=tty0 earlycon=msm_geni_serial,0xA84000 ehci-hcd.park=3 loop.max_part=7 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 video=vfb:640x400,bpp=32,memsize=3072000 firmware_class.path=/vendor/firmware_mnt/image selinux=0 systempart=/dev/block/by-name/system_a"
+# Keep systempart= entirely inside the legacy 511-byte primary boot cmdline;
+# the RP2 bootloader must not have to rely on extra_cmdline for this argument.
+# The old video=vfb fallback was removed because the RP2 uses MSM DRM and the
+# extra token pushed systempart across the primary cmdline boundary.
+deviceinfo_kernel_cmdline="systempart=/dev/block/by-name/system_a androidboot.boot_devices=soc/1d84000.ufshc androidboot.configfs=true androidboot.console=ttyMSM0 androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.vbmeta.avb_version=1.0 console=ttyMSM0,115200n8 console=tty0 earlycon=msm_geni_serial,0xA84000 ehci-hcd.park=3 loop.max_part=7 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 firmware_class.path=/vendor/firmware_mnt/image selinux=0"
 
 deviceinfo_bootimg_header_version="1"
 deviceinfo_bootimg_os_version="15.0.0"
