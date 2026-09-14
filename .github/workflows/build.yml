@@ -22,8 +22,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ca-certificates cpio curl fakeroot flex git \
-            kmod libelf-dev libssl-dev lz4 python3 sudo unzip wget xz-utils \
+            bc bison build-essential ca-certificates cpio curl e2fsprogs fakeroot flex git \
+            kmod libelf-dev libssl-dev lz4 python3 sudo unzip util-linux wget xz-utils \
             pahole libbpf-dev img2simg jq zstd
 
       # Preserve the expensive toolchain/kernel downloads and KERNEL_OBJ between
@@ -42,16 +42,30 @@ jobs:
       - name: Build device adaptation
         run: bash ./build.sh -b workdir -o out
 
+      - name: Assemble Ubuntu Touch 24.04 system image
+        run: |
+          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
+          rm -rf ota
+          sudo rm -rf /tmp/system-image || true
+          ./build/prepare-fake-ota.sh "out/device_${DEVICE}.tar.xz" ota
+          ./build/system-image-from-ota.sh ota/ubuntu_command out
+          # system.img is sparse and directly fastboot-flashable; the raw rootfs
+          # is multi-gigabyte and redundant, so do not upload it as an artifact.
+          rm -f out/rootfs.img
+
       - name: Inspect output
         run: |
           echo "=== output tree ==="
           find out -maxdepth 2 -type f -printf '%p %k KiB\n' | sort || true
+          df -h /
 
-      - name: Upload adaptation artifacts
+      - name: Upload flashable artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: rp2-aura-adaptation
+          name: rp2-aura-ubuntu-touch-24.04
           path: |
-            out/**
+            out/boot.img
+            out/system.img
+            out/device_aura.tar.xz
           if-no-files-found: error
           compression-level: 0
