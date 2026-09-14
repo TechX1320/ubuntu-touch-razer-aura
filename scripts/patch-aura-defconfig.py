@@ -33,6 +33,17 @@ settings = {
     "CONFIG_SECURITY_SELINUX_BOOTPARAM": "y",
     "CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE": "0",
     "CONFIG_SECURITY_SELINUX_DISABLE": "y",
+
+    # Halium's panic/debug shell exposes 192.168.2.15 over RNDIS. The
+    # stock aura config has ConfigFS enabled but does not enable RNDIS.
+    "CONFIG_USB_CONFIGFS_RNDIS": "y",
+
+    # The RP2 device tree already reserves 2 MiB for ramoops at 0xAF800000.
+    # Enable pstore so failed bring-up boots can be inspected from Android.
+    "CONFIG_PSTORE": "y",
+    "CONFIG_PSTORE_CONSOLE": "y",
+    "CONFIG_PSTORE_PMSG": "y",
+    "CONFIG_PSTORE_RAM": "y",
 }
 
 for key, value in settings.items():
@@ -48,4 +59,7 @@ text = re.sub(r"^# CONFIG_CC_WERROR is not set\n", "", text, flags=re.M)
 text += "# CONFIG_CC_WERROR is not set\n"
 
 path.write_text(text)
-print(f"Patched {path} with {len(settings)} Halium bring-up settings and disabled CONFIG_CC_WERROR")
+print(
+    f"Patched {path} with {len(settings)} Halium bring-up settings, "
+    "RNDIS/pstore diagnostics, and disabled CONFIG_CC_WERROR"
+)
