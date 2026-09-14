@@ -53,6 +53,46 @@ jobs:
           # is multi-gigabyte and redundant, so do not upload it as an artifact.
           rm -f out/rootfs.img
 
+      - name: Pin and verify freshly built boot image
+        run: |
+          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
+          rm -rf verify-device
+          mkdir -p verify-device
+          tar -xJf "out/device_${DEVICE}.tar.xz" -C verify-device
+          cp -f verify-device/partitions/boot.img out/boot.img
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          image = Path("out/boot.img").read_bytes()
+          if image[:8] != b"ANDROID!":
+              raise SystemExit("ERROR: out/boot.img is not an Android boot image")
+
+          # Android boot header v0-v2: 512-byte cmdline at offset 64 and
+          # 1024-byte extra_cmdline at offset 608.
+          primary = image[64:576].split(b"\0", 1)[0]
+          extra = image[608:1632].split(b"\0", 1)[0]
+          cmdline = (primary + extra).decode("ascii", "replace")
+          required = "systempart=/dev/block/by-name/system_a"
+
+          print("=== FINAL BOOT.IMG CMDLINE ===")
+          print(cmdline)
+          print(f"Primary cmdline bytes: {len(primary)}")
+          print(f"Extra cmdline bytes:   {len(extra)}")
+
+          Path("out/BOOT-CMDLINE.txt").write_text(cmdline + "\n", encoding="utf-8")
+
+          if required not in cmdline.split():
+              raise SystemExit(f"ERROR: final boot.img is missing {required}")
+          if required not in primary.decode("ascii", "replace").split():
+              raise SystemExit("ERROR: systempart exists only in extra_cmdline; RP2 bring-up requires it entirely in primary cmdline")
+          if len(primary) > 511:
+              raise SystemExit("ERROR: legacy primary boot cmdline exceeds 511 bytes")
+
+          print("PASS: systempart is present entirely inside the primary RP2 boot cmdline")
+          PY
+          sha256sum out/boot.img out/system.img out/device_aura.tar.xz
+
       - name: Inspect output
         run: |
           echo "=== output tree ==="
@@ -62,10 +102,11 @@ jobs:
       - name: Upload flashable artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: rp2-aura-ubuntu-touch-24.04
+          name: rp2-aura-ubuntu-touch-24.04-run-${{ github.run_number }}
           path: |
             out/boot.img
             out/system.img
             out/device_aura.tar.xz
+            out/BOOT-CMDLINE.txt
           if-no-files-found: error
           compression-level: 0
