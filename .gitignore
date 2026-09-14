@@ -1,0 +1,6 @@
+workdir/
+out/
+build/
+*.img
+*.tar.xz
+*.zst
