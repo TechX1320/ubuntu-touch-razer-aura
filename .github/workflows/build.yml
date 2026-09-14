@@ -26,6 +26,19 @@ jobs:
             kmod libelf-dev libssl-dev lz4 python3 sudo unzip wget xz-utils \
             pahole libbpf-dev img2simg jq zstd
 
+      # Preserve the expensive toolchain/kernel downloads and KERNEL_OBJ between
+      # bring-up iterations. Each run writes a fresh cache key and restores the
+      # newest compatible previous run, so Kbuild can rebuild only what changed.
+      - name: Restore incremental Halium build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            build
+            workdir/downloads
+          key: rp2-halium-r365631c-lineage22.2-v1-${{ github.run_number }}
+          restore-keys: |
+            rp2-halium-r365631c-lineage22.2-v1-
+
       - name: Build device adaptation
         run: bash ./build.sh -b workdir -o out
 
