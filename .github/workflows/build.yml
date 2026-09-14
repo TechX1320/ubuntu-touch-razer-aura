@@ -1,0 +1,44 @@
+name: Build RP2 Ubuntu Touch port
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android || true
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ca-certificates cpio curl fakeroot flex git \
+            kmod libelf-dev libssl-dev lz4 python3 sudo unzip wget xz-utils \
+            pahole libbpf-dev img2simg jq zstd
+
+      - name: Build device adaptation
+        run: bash ./build.sh -b workdir -o out
+
+      - name: Inspect output
+        run: |
+          echo "=== output tree ==="
+          find out -maxdepth 2 -type f -printf '%p %k KiB\n' | sort || true
+
+      - name: Upload adaptation artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rp2-aura-adaptation
+          path: |
+            out/**
+          if-no-files-found: error
+          compression-level: 0
