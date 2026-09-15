@@ -18,7 +18,9 @@ deviceinfo_kernel_image_name="Image.gz-dtb"
 # by-partlabel base path here; on slot A Halium resolves this to system_a.
 # Never bake _a into systempart= or the initramfs will produce system_a_a.
 # Keep this token first and entirely inside the legacy primary boot cmdline.
-deviceinfo_kernel_cmdline="systempart=/dev/disk/by-partlabel/system androidboot.boot_devices=soc/1d84000.ufshc androidboot.configfs=true androidboot.console=ttyMSM0 androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.vbmeta.avb_version=1.0 console=ttyMSM0,115200n8 console=tty0 earlycon=msm_geni_serial,0xA84000 ehci-hcd.park=3 loop.max_part=7 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 firmware_class.path=/vendor/firmware_mnt/image selinux=0"
+# During bring-up, send systemd output to kmsg so Ubuntu host/LXC failures are
+# preserved in ramoops after switching back to the Android safety slot.
+deviceinfo_kernel_cmdline="systempart=/dev/disk/by-partlabel/system androidboot.boot_devices=soc/1d84000.ufshc androidboot.configfs=true androidboot.console=ttyMSM0 androidboot.hardware=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.vbmeta.avb_version=1.0 console=ttyMSM0,115200n8 console=tty0 earlycon=msm_geni_serial,0xA84000 ehci-hcd.park=3 loop.max_part=7 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 firmware_class.path=/vendor/firmware_mnt/image selinux=0 systemd.log_target=kmsg"
 
 deviceinfo_bootimg_header_version="1"
 deviceinfo_bootimg_os_version="15.0.0"
