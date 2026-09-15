@@ -71,15 +71,22 @@ jobs:
           extra = image[608:1632].split(b"\0", 1)[0]
           primary_text = primary.decode("ascii", "replace")
           cmdline = (primary + extra).decode("ascii", "replace")
-          required = "systempart=/dev/block/by-name/system_a"
+          required = "systempart=/dev/disk/by-partlabel/system"
+          systemparts = [token for token in cmdline.split() if token.startswith("systempart=")]
 
           print("=== EXACT BOOT.IMG CMDLINE ===")
           print(cmdline)
           print(f"Primary cmdline bytes: {len(primary)}")
           print(f"Extra cmdline bytes:   {len(extra)}")
+          print(f"systempart tokens:     {systemparts}")
 
-          if required not in cmdline.split():
-              raise SystemExit(f"ERROR: final boot.img is missing {required}")
+          # Halium appends androidboot.slot_suffix itself for A/B devices. The
+          # boot image must carry the unsuffixed GPT partition-label base path.
+          if systemparts != [required]:
+              raise SystemExit(
+                  f"ERROR: expected exactly one unsuffixed systempart token ({required}); "
+                  f"got {systemparts}"
+              )
           if required not in primary_text.split():
               raise SystemExit("ERROR: systempart is not entirely inside primary cmdline")
           if not primary_text.startswith(required + " "):
