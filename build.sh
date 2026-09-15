@@ -23,6 +23,13 @@ KERNEL_DIR="$BUILD_DIR/downloads/android_kernel_razer_sdm845"
 DEFCONFIG="$KERNEL_DIR/arch/arm64/configs/aura_defconfig"
 python3 scripts/patch-aura-defconfig.py "$DEFCONFIG"
 
+# Bring-up diagnostic: patch the exact Halium ramdisk that this build will use.
+# The trace is written to the root of userdata so it survives even if Ubuntu
+# never reaches systemd and ramoops/pstore is empty. On the Android safety slot
+# it is available as /data/rp2-initramfs.log.
+RAMDISK="$BUILD_DIR/downloads/halium-boot-ramdisk.img"
+python3 scripts/patch-halium-initramfs.py "$RAMDISK"
+
 ./build/build.sh -b "$BUILD_DIR" -o "$OUT_DIR"
 
 CONFIG="$BUILD_DIR/downloads/KERNEL_OBJ/.config"
