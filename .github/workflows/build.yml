@@ -2,6 +2,12 @@ name: Build RP2 Ubuntu Touch port
 
 on:
   workflow_dispatch:
+    inputs:
+      build_system:
+        description: Also assemble the multi-gigabyte Ubuntu Touch system image
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [ main ]
 
@@ -26,9 +32,6 @@ jobs:
             kmod libelf-dev libssl-dev lz4 python3 sudo unzip util-linux wget xz-utils \
             pahole libbpf-dev img2simg jq zstd
 
-      # Preserve the expensive toolchain/kernel downloads and KERNEL_OBJ between
-      # bring-up iterations. Each run writes a fresh cache key and restores the
-      # newest compatible previous run, so Kbuild can rebuild only what changed.
       - name: Restore incremental Halium build cache
         uses: actions/cache@v6
         with:
@@ -39,32 +42,26 @@ jobs:
           restore-keys: |
             rp2-halium-r365631c-lineage22.2-v1-
 
-      - name: Build device adaptation
-        run: bash ./build.sh -b workdir -o out
+      # Keep the expensive cached toolchains/kernel objects, but never reuse an
+      # old packaged output. The finished boot image must come from this commit.
+      - name: Build fresh device adaptation
+        run: |
+          rm -rf out verify-device
+          bash ./build.sh -b workdir -o out
 
-      - name: Assemble Ubuntu Touch 24.04 system image
+      - name: Pin and verify exact boot image to flash
         run: |
           DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
-          rm -rf ota
-          sudo rm -rf /tmp/system-image || true
-          ./build/prepare-fake-ota.sh "out/device_${DEVICE}.tar.xz" ota
-          ./build/system-image-from-ota.sh ota/ubuntu_command out
-          # system.img is sparse and directly fastboot-flashable; the raw rootfs
-          # is multi-gigabyte and redundant, so do not upload it as an artifact.
-          rm -f out/rootfs.img
-
-      - name: Pin and verify freshly built boot image
-        run: |
-          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
-          rm -rf verify-device
           mkdir -p verify-device
           tar -xJf "out/device_${DEVICE}.tar.xz" -C verify-device
           cp -f verify-device/partitions/boot.img out/boot.img
           python3 - <<'PY'
           from pathlib import Path
-          import sys
+          import hashlib
+          import os
 
-          image = Path("out/boot.img").read_bytes()
+          image_path = Path("out/boot.img")
+          image = image_path.read_bytes()
           if image[:8] != b"ANDROID!":
               raise SystemExit("ERROR: out/boot.img is not an Android boot image")
 
@@ -72,41 +69,101 @@ jobs:
           # 1024-byte extra_cmdline at offset 608.
           primary = image[64:576].split(b"\0", 1)[0]
           extra = image[608:1632].split(b"\0", 1)[0]
+          primary_text = primary.decode("ascii", "replace")
           cmdline = (primary + extra).decode("ascii", "replace")
           required = "systempart=/dev/block/by-name/system_a"
 
-          print("=== FINAL BOOT.IMG CMDLINE ===")
+          print("=== EXACT BOOT.IMG CMDLINE ===")
           print(cmdline)
           print(f"Primary cmdline bytes: {len(primary)}")
           print(f"Extra cmdline bytes:   {len(extra)}")
 
-          Path("out/BOOT-CMDLINE.txt").write_text(cmdline + "\n", encoding="utf-8")
-
           if required not in cmdline.split():
               raise SystemExit(f"ERROR: final boot.img is missing {required}")
-          if required not in primary.decode("ascii", "replace").split():
-              raise SystemExit("ERROR: systempart exists only in extra_cmdline; RP2 bring-up requires it entirely in primary cmdline")
+          if required not in primary_text.split():
+              raise SystemExit("ERROR: systempart is not entirely inside primary cmdline")
+          if not primary_text.startswith(required + " "):
+              raise SystemExit("ERROR: systempart is not the first primary cmdline token")
+          if "video=vfb:" in cmdline:
+              raise SystemExit("ERROR: stale video=vfb token proves this boot image was packaged from old deviceinfo")
           if len(primary) > 511:
               raise SystemExit("ERROR: legacy primary boot cmdline exceeds 511 bytes")
 
-          print("PASS: systempart is present entirely inside the primary RP2 boot cmdline")
+          run = os.environ["GITHUB_RUN_NUMBER"]
+          unique = Path(f"out/RP2-UT-VERIFIED-boot_a-run-{run}.img")
+          unique.write_bytes(image)
+          digest = hashlib.sha256(image).hexdigest()
+          Path("out/BOOT-CMDLINE.txt").write_text(cmdline + "\n", encoding="utf-8")
+          Path("out/VERIFIED-BOOT-SHA256.txt").write_text(
+              f"{digest}  {unique.name}\n", encoding="utf-8"
+          )
+          Path("out/FLASH-BOOT-A.cmd").write_text(
+              "@echo off\r\n"
+              "setlocal\r\n"
+              "cd /d \"%~dp0\"\r\n"
+              f"echo Flashing {unique.name} to boot_a ONLY...\r\n"
+              "fastboot devices\r\n"
+              f"fastboot flash boot_a \"{unique.name}\" || goto :fail\r\n"
+              "fastboot set_active a || goto :fail\r\n"
+              "fastboot reboot || goto :fail\r\n"
+              "exit /b 0\r\n"
+              ":fail\r\n"
+              "echo.\r\n"
+              "echo FLASH FAILED - slot was not intentionally changed after a failed boot flash.\r\n"
+              "pause\r\n"
+              "exit /b 1\r\n",
+              encoding="utf-8"
+          )
+          print(f"PASS: verified boot-only image: {unique}")
+          print(f"SHA256: {digest}")
           PY
-          sha256sum out/boot.img out/system.img out/device_aura.tar.xz
+
+      # This small artifact is the default bring-up deliverable. It contains one
+      # .img with an unmistakable filename so an older boot.img cannot be mixed in.
+      - name: Upload verified boot-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rp2-aura-VERIFIED-boot-only-run-${{ github.run_number }}
+          path: |
+            out/RP2-UT-VERIFIED-boot_a-run-${{ github.run_number }}.img
+            out/BOOT-CMDLINE.txt
+            out/VERIFIED-BOOT-SHA256.txt
+            out/FLASH-BOOT-A.cmd
+          if-no-files-found: error
+          compression-level: 0
+
+      # system_a is already populated during bring-up, so normal push builds do
+      # not waste time rebuilding/re-uploading several GB. Request this manually
+      # only when the Ubuntu rootfs/device image itself changes.
+      - name: Assemble Ubuntu Touch 24.04 system image
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_system }}
+        run: |
+          DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
+          rm -rf ota
+          sudo rm -rf /tmp/system-image || true
+          ./build/prepare-fake-ota.sh "out/device_${DEVICE}.tar.xz" ota
+          ./build/system-image-from-ota.sh ota/ubuntu_command out
+          rm -f out/rootfs.img
+          sha256sum out/system.img out/device_${DEVICE}.tar.xz > out/SYSTEM-SHA256.txt
+
+      - name: Upload full flashable artifacts
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_system }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rp2-aura-ubuntu-touch-24.04-full-run-${{ github.run_number }}
+          path: |
+            out/RP2-UT-VERIFIED-boot_a-run-${{ github.run_number }}.img
+            out/system.img
+            out/device_aura.tar.xz
+            out/BOOT-CMDLINE.txt
+            out/VERIFIED-BOOT-SHA256.txt
+            out/SYSTEM-SHA256.txt
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Inspect output
+        if: always()
         run: |
           echo "=== output tree ==="
           find out -maxdepth 2 -type f -printf '%p %k KiB\n' | sort || true
           df -h /
-
-      - name: Upload flashable artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: rp2-aura-ubuntu-touch-24.04-run-${{ github.run_number }}
-          path: |
-            out/boot.img
-            out/system.img
-            out/device_aura.tar.xz
-            out/BOOT-CMDLINE.txt
-          if-no-files-found: error
-          compression-level: 0
