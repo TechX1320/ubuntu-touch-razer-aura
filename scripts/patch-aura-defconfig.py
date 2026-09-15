@@ -38,6 +38,11 @@ settings = {
     # stock aura config has ConfigFS enabled but does not enable RNDIS.
     "CONFIG_USB_CONFIGFS_RNDIS": "y",
 
+    # Ubuntu Touch bluebinder bridges Android's Bluetooth HIDL service into
+    # BlueZ through /dev/vhci. aura_defconfig has Bluetooth enabled but omits
+    # the virtual HCI driver, leaving bluebinder in a restart loop.
+    "CONFIG_BT_HCIVHCI": "y",
+
     # The RP2 device tree already reserves 2 MiB for ramoops at 0xAF800000.
     # Enable pstore so failed bring-up boots can be inspected from Android.
     "CONFIG_PSTORE": "y",
@@ -51,6 +56,18 @@ for key, value in settings.items():
     text = re.sub(rf"^{re.escape(key)}=.*\n", "", text, flags=re.M)
     text += f"{key}={value}\n"
 
+# Razer's Android 9 vendor loads qca_cld3_wlan.ko (and may load other vendor
+# modules) from /vendor. The Lineage aura defconfig enforces its own module
+# signing key, so the stock Razer module currently fails finit_module() with
+# -ENOKEY / "Required key not available" before ABI compatibility can even be
+# tested. Keep signature support, but do not *force* it during bring-up. This is
+# a compatibility/security tradeoff for the experimental port, not a final
+# production hardening choice.
+text = re.sub(r"^CONFIG_MODULE_SIG_FORCE=y\n", "", text, flags=re.M)
+text = re.sub(r"^CONFIG_MODULE_SIG_FORCE=.*\n", "", text, flags=re.M)
+text = re.sub(r"^# CONFIG_MODULE_SIG_FORCE is not set\n", "", text, flags=re.M)
+text += "# CONFIG_MODULE_SIG_FORCE is not set\n"
+
 # Bring-up builds should retain warnings without failing the whole kernel build.
 # aura_defconfig enables this explicitly even though the Kconfig default is N.
 text = re.sub(r"^CONFIG_CC_WERROR=y\n", "", text, flags=re.M)
@@ -61,5 +78,6 @@ text += "# CONFIG_CC_WERROR is not set\n"
 path.write_text(text)
 print(
     f"Patched {path} with {len(settings)} Halium bring-up settings, "
-    "RNDIS/pstore diagnostics, and disabled CONFIG_CC_WERROR"
+    "VHCI/RNDIS/pstore diagnostics, relaxed forced vendor-module signing, "
+    "and disabled CONFIG_CC_WERROR"
 )
