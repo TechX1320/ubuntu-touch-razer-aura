@@ -2,10 +2,11 @@
 """Adapt the UBports 4.9 AppArmor tree to Lineage's Qualcomm 4.9 APIs.
 
 UBports' reference integration commit was made against an older 4.9 tree.
-Lineage's sdm845 tree has later Qualcomm/VFS and AF_UNIX changes (notably
-lookup_one_len2(), current_time(), and lockdep subclasses for nested UNIX socket
-state locks). Add only the compatibility glue required by the Zesty AppArmor
-backport while preserving the newer Lineage behavior.
+Lineage's sdm845 tree has later Qualcomm/VFS, AF_UNIX, and crypto API/compiler
+expectations (notably lookup_one_len2(), current_time(), lockdep subclasses for
+nested UNIX socket state locks, and SHASH_DESC_ON_STACK()). Add only the
+compatibility glue required by the Zesty AppArmor backport while preserving the
+newer Lineage behavior.
 """
 from pathlib import Path
 import argparse
@@ -205,11 +206,38 @@ def patch_af_unix(path: Path) -> None:
     path.write_text(text)
 
 
+def patch_crypto(path: Path) -> None:
+    """Replace GCC-only VLA-in-struct shash descriptors with Lineage's macro."""
+    text = path.read_text()
+    old_desc = '''\tstruct {
+\t\tstruct shash_desc shash;
+\t\tchar ctx[crypto_shash_descsize(apparmor_tfm)];
+\t} desc;'''
+    new_desc = "\tSHASH_DESC_ON_STACK(desc, apparmor_tfm);"
+
+    if text.count(new_desc) == 2 and "desc.shash" not in text:
+        return
+    if text.count(new_desc) != 0:
+        raise ValueError("AppArmor crypto shash adaptation is partial")
+    if text.count(old_desc) != 2:
+        raise ValueError("AppArmor crypto descriptor anchors changed")
+
+    text = text.replace(old_desc, new_desc)
+    text = text.replace("desc.shash.tfm", "desc->tfm")
+    text = text.replace("desc.shash.flags", "desc->flags")
+    text = text.replace("&desc.shash", "desc")
+
+    if text.count(new_desc) != 2 or "desc.shash" in text:
+        raise ValueError("AppArmor crypto shash adaptation did not complete")
+    path.write_text(text)
+
+
 def verify(root: Path) -> None:
     header = (root / "include/linux/security.h").read_text()
     inode = (root / "security/inode.c").read_text()
     apparmorfs = (root / "security/apparmor/apparmorfs.c").read_text()
     af_unix = (root / "security/apparmor/af_unix.c").read_text()
+    crypto = (root / "security/apparmor/crypto.c").read_text()
     kconfig = (root / "security/apparmor/Kconfig").read_text()
 
     checks = {
@@ -221,10 +249,15 @@ def verify(root: Path) -> None:
         "current_time(inode)": inode,
         "unix_state_lock_nested(sk2, U_LOCK_SECOND);": af_unix,
         "unix_state_lock_nested(sk1, U_LOCK_SECOND);": af_unix,
+        "SHASH_DESC_ON_STACK(desc, apparmor_tfm);": crypto,
     }
     missing = [needle for needle, haystack in checks.items() if needle not in haystack]
     if missing:
         raise ValueError("missing AppArmor integration markers: " + ", ".join(missing))
+    if crypto.count("SHASH_DESC_ON_STACK(desc, apparmor_tfm);") != 2:
+        raise ValueError("expected exactly two AppArmor shash stack descriptors")
+    if "desc.shash" in crypto:
+        raise ValueError("old AppArmor VLA shash descriptor access is still present")
 
 
 def main() -> None:
@@ -238,6 +271,7 @@ def main() -> None:
         patch_header(root / "include/linux/security.h")
         patch_inode(root / "security/inode.c")
         patch_af_unix(root / "security/apparmor/af_unix.c")
+        patch_crypto(root / "security/apparmor/crypto.c")
     verify(root)
     print("PASS: RP2 AppArmor/Lineage 4.9 compatibility integration is present")
 
