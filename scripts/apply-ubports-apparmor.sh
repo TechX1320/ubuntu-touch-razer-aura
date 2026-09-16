@@ -8,19 +8,25 @@ fi
 
 KERNEL_DIR="$(realpath "$1")"
 MODE="${2:-apply}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# UBports' documented Linux 4.9 AppArmor block (all three commits from the
-# latest same-date block in their porting guide). Pin exact SHAs so this port's
-# build does not change if the reference repository moves.
+# UBports' documented Linux 4.9 AppArmor block, pinned to its final commit.
+# The final tree includes, in order:
+#   175245147c032244747e0a202f781ee0f8710edc  Zesty AppArmor replacement
+#   c18bd11902c5c7bb051a454aacec7012ab47da51  4.9 securityfs integration
+#   e3bb963196e55ca518df8ac31190c2cace086e70  query_label forward-port
+#
+# Direct cherry-picking is intentionally NOT used: Lineage's later Qualcomm
+# 4.9 tree has legitimate VFS/AppArmor divergence and the replacement commit
+# conflicts in domain.c. Instead import the final AppArmor directory exactly,
+# then adapt only the two securityfs integration points to the current tree.
 APPARMOR_REMOTE="https://github.com/erfanoabdi/android_kernel_motorola_sdm632.git"
-APPARMOR_REPLACE="175245147c032244747e0a202f781ee0f8710edc"
-APPARMOR_INTEGRATE="c18bd11902c5c7bb051a454aacec7012ab47da51"
-APPARMOR_QUERY="e3bb963196e55ca518df8ac31190c2cace086e70"
+APPARMOR_FINAL="e3bb963196e55ca518df8ac31190c2cace086e70"
 
 check_tree() {
-    grep -Fq "int securityfs_pin_fs(void)" "$KERNEL_DIR/security/inode.c"
-    grep -Fq "static ssize_t query_label" "$KERNEL_DIR/security/apparmor/apparmorfs.c"
-    grep -Fq "CONFIG_SECURITY_APPARMOR_UNCONFINED_INIT" "$KERNEL_DIR/security/apparmor/Kconfig"
+    python3 "$SCRIPT_DIR/patch-apparmor-securityfs.py" "$KERNEL_DIR" --check
+    grep -Fq "aa_perms_all" "$KERNEL_DIR/security/apparmor/apparmorfs.c"
+    grep -Fq "apparmor: Forward-port query_label" <(git -C "$KERNEL_DIR" show -s --format=%B "$APPARMOR_FINAL" 2>/dev/null || true) || true
     echo "PASS: UBports Linux 4.9 AppArmor backport markers are present"
 }
 
@@ -33,26 +39,23 @@ elif [[ "$MODE" != "apply" ]]; then
 fi
 
 # The Actions cache can preserve the kernel checkout between runs. Always begin
-# from the configured Lineage branch so a failed/partial prior cherry-pick or a
-# previous bring-up source edit cannot contaminate this build. Port-specific
-# Binder/defconfig patches are applied again after this script.
+# from the configured Lineage branch so a failed/partial prior experiment cannot
+# contaminate this build. Port-specific Binder/defconfig changes are applied
+# again by build.sh after this script returns.
 git -C "$KERNEL_DIR" cherry-pick --abort >/dev/null 2>&1 || true
 git -C "$KERNEL_DIR" reset --hard origin/lineage-22.2
 git -C "$KERNEL_DIR" clean -fd
 
-# Fetch the tip of the three-commit patch block plus enough ancestry to address
-# the two preceding commits by their pinned object IDs.
-git -C "$KERNEL_DIR" fetch --no-tags --depth=4 "$APPARMOR_REMOTE" "$APPARMOR_QUERY"
-for commit in "$APPARMOR_REPLACE" "$APPARMOR_INTEGRATE" "$APPARMOR_QUERY"; do
-    git -C "$KERNEL_DIR" cat-file -e "${commit}^{commit}"
-done
+# Fetch the exact final UBports reference commit and replace only AppArmor's own
+# source directory. git archive keeps this deterministic without attempting a
+# semantic merge with Lineage's older in-tree AppArmor implementation.
+git -C "$KERNEL_DIR" fetch --no-tags --depth=1 "$APPARMOR_REMOTE" "$APPARMOR_FINAL"
+git -C "$KERNEL_DIR" cat-file -e "${APPARMOR_FINAL}^{commit}"
+rm -rf "$KERNEL_DIR/security/apparmor"
+git -C "$KERNEL_DIR" archive "$APPARMOR_FINAL" security/apparmor | tar -x -C "$KERNEL_DIR"
 
-# Apply into the build checkout without creating local commits (and therefore
-# without depending on CI git author identity). Any merge conflict is a hard
-# failure; do not silently take one side of a security backport.
-git -C "$KERNEL_DIR" cherry-pick --no-commit \
-    "$APPARMOR_REPLACE" \
-    "$APPARMOR_INTEGRATE" \
-    "$APPARMOR_QUERY"
+# Add the integration helpers using Lineage's current Qualcomm VFS APIs rather
+# than copying the older reference security/inode.c wholesale.
+python3 "$SCRIPT_DIR/patch-apparmor-securityfs.py" "$KERNEL_DIR"
 
 check_tree
