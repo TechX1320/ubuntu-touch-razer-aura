@@ -34,6 +34,18 @@ settings = {
     "CONFIG_SECURITY_SELINUX_BOOTPARAM_VALUE": "0",
     "CONFIG_SECURITY_SELINUX_DISABLE": "y",
 
+    # Ubuntu Touch userspace (click/media-hub in particular) expects AppArmor.
+    # Keep Android SELinux compiled for the vendor/container ABI, but make
+    # AppArmor the host kernel's active/default LSM while selinux=0 remains on
+    # the Halium command line. AppArmor in this 4.9 tree does not provide the
+    # secid_to_secctx hook used by Binder, so the existing narrow
+    # -EOPNOTSUPP Binder fallback remains applicable to the Android container.
+    "CONFIG_SECURITY_APPARMOR": "y",
+    "CONFIG_SECURITY_APPARMOR_BOOTPARAM_VALUE": "1",
+    "CONFIG_SECURITY_APPARMOR_HASH": "y",
+    "CONFIG_SECURITY_APPARMOR_HASH_DEFAULT": "y",
+    "CONFIG_DEFAULT_SECURITY_APPARMOR": "y",
+
     # Halium's panic/debug shell exposes 192.168.2.15 over RNDIS. The
     # stock aura config has ConfigFS enabled but does not enable RNDIS.
     "CONFIG_USB_CONFIGFS_RNDIS": "y",
@@ -51,6 +63,17 @@ settings = {
     "CONFIG_PSTORE_RAM": "y",
 }
 
+# Kconfig's default-security choice is mutually exclusive. Remove any explicit
+# choice inherited from a source defconfig before selecting AppArmor below.
+for key in (
+    "CONFIG_DEFAULT_SECURITY_SELINUX",
+    "CONFIG_DEFAULT_SECURITY_SMACK",
+    "CONFIG_DEFAULT_SECURITY_TOMOYO",
+    "CONFIG_DEFAULT_SECURITY_DAC",
+):
+    text = re.sub(rf"^# {re.escape(key)} is not set\n", "", text, flags=re.M)
+    text = re.sub(rf"^{re.escape(key)}=.*\n", "", text, flags=re.M)
+
 for key, value in settings.items():
     text = re.sub(rf"^# {re.escape(key)} is not set\n", "", text, flags=re.M)
     text = re.sub(rf"^{re.escape(key)}=.*\n", "", text, flags=re.M)
@@ -58,11 +81,11 @@ for key, value in settings.items():
 
 # Razer's Android 9 vendor loads qca_cld3_wlan.ko (and may load other vendor
 # modules) from /vendor. The Lineage aura defconfig enforces its own module
-# signing key, so the stock Razer module currently fails finit_module() with
-# -ENOKEY / "Required key not available" before ABI compatibility can even be
-# tested. Keep signature support, but do not *force* it during bring-up. This is
-# a compatibility/security tradeoff for the experimental port, not a final
-# production hardening choice.
+# signing key, so the stock Razer module previously failed finit_module() with
+# -ENOKEY / "Required key not available" before ABI compatibility could even be
+# tested. Keep signature support, but do not *force* it during bring-up. The
+# stock Pie WLAN/audio modules are still rejected by CONFIG_MODVERSIONS when
+# their ABI does not match this kernel; do not disable that protection.
 text = re.sub(r"^CONFIG_MODULE_SIG_FORCE=y\n", "", text, flags=re.M)
 text = re.sub(r"^CONFIG_MODULE_SIG_FORCE=.*\n", "", text, flags=re.M)
 text = re.sub(r"^# CONFIG_MODULE_SIG_FORCE is not set\n", "", text, flags=re.M)
@@ -78,6 +101,6 @@ text += "# CONFIG_CC_WERROR is not set\n"
 path.write_text(text)
 print(
     f"Patched {path} with {len(settings)} Halium bring-up settings, "
-    "VHCI/RNDIS/pstore diagnostics, relaxed forced vendor-module signing, "
+    "AppArmor/VHCI/RNDIS/pstore support, relaxed forced vendor-module signing, "
     "and disabled CONFIG_CC_WERROR"
 )
