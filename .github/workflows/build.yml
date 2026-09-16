@@ -139,11 +139,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      # system_a is already populated during bring-up, so normal push builds do
-      # not waste time rebuilding/re-uploading several GB. Request this manually
-      # only when the Ubuntu rootfs/device image itself changes.
+      # Normal pushes remain boot-only. A manual build_system=true run or a
+      # deliberate [full] commit also assembles the multi-gigabyte system image.
       - name: Assemble Ubuntu Touch 24.04 system image
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_system }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_system) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full]')) }}
         run: |
           DEVICE="$(source deviceinfo && echo "$deviceinfo_codename")"
           rm -rf ota
@@ -153,15 +152,88 @@ jobs:
           rm -f out/rootfs.img
           sha256sum out/system.img out/device_${DEVICE}.tar.xz > out/SYSTEM-SHA256.txt
 
-      - name: Upload full flashable artifacts
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_system }}
+      - name: Package XDA beta release
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_system) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full]')) }}
+        run: |
+          cp -f "out/RP2-UT-VERIFIED-boot_a-run-${GITHUB_RUN_NUMBER}.img" \
+            out/RP2-UT-24.04-BETA1-boot_a.img
+
+          cat > out/XDA-BETA1-README.txt <<'EOF'
+          Ubuntu Touch 24.04 Beta 1 - Razer Phone 2 (aura/cheryl2)
+          =========================================================
+
+          WARNING: Experimental beta for an unlocked Razer Phone 2. Flash at your own risk.
+
+          Tested on physical hardware:
+          - Boots to Ubuntu Touch / Lomiri
+          - Wi-Fi starts automatically and works
+          - Speaker/audio output works
+          - Brightness slider works
+          - GPS/location service appears to initialize automatically; location fix is not yet fully validated
+
+          Not validated for this beta:
+          - Cellular/SIM functionality
+          - microSD functionality
+          - Other hardware not explicitly listed above
+
+          Base/vendor requirement:
+          - This port is currently tested with official Razer Android 9 vendor/firmware (VNDK 28).
+          - This package intentionally does NOT redistribute or flash proprietary Razer vendor/firmware.
+          - Do not overwrite slot B when using the supplied slot-A flash script; keeping a known-good Android slot is strongly recommended during beta testing.
+
+          Package contents:
+          - RP2-UT-24.04-BETA1-boot_a.img  : verified Halium/Ubuntu Touch boot image
+          - system.img                    : Ubuntu Touch 24.04 system image
+          - FLASH-BETA1-SLOT-A.cmd        : Windows fastboot helper; touches system_a and boot_a only
+          - XDA-BETA1-SHA256.txt          : checksums for the two images
+          - BOOT-CMDLINE.txt              : exact verified kernel command line
+          - device_aura.tar.xz            : device adaptation archive for advanced/debug use
+
+          The flash helper does NOT wipe userdata and does NOT flash vendor, vbmeta, DTBO,
+          firmware, or slot B. A clean userdata setup may still be required for first-time
+          installations depending on the device's previous OS state.
+          EOF
+
+          cat > out/FLASH-BETA1-SLOT-A.cmd <<'EOF'
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+          echo Ubuntu Touch 24.04 Beta 1 - Razer Phone 2
+          echo.
+          echo WARNING: This will overwrite system_a and boot_a.
+          echo Slot B, vendor, vbmeta, DTBO, firmware and userdata are NOT touched.
+          echo Requires an unlocked bootloader and the tested Razer Android 9 vendor/firmware base.
+          echo.
+          pause
+          fastboot devices
+          fastboot flash system_a "system.img" || goto :fail
+          fastboot flash boot_a "RP2-UT-24.04-BETA1-boot_a.img" || goto :fail
+          fastboot set_active a || goto :fail
+          fastboot reboot || goto :fail
+          echo.
+          echo Flash complete.
+          exit /b 0
+          :fail
+          echo.
+          echo FLASH FAILED. Do not continue blindly; review the fastboot error above.
+          pause
+          exit /b 1
+          EOF
+
+          sha256sum out/RP2-UT-24.04-BETA1-boot_a.img out/system.img > out/XDA-BETA1-SHA256.txt
+
+      - name: Upload full flashable beta artifacts
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_system) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full]')) }}
         uses: actions/upload-artifact@v4
         with:
-          name: rp2-aura-ubuntu-touch-24.04-full-run-${{ github.run_number }}
+          name: rp2-aura-ubuntu-touch-24.04-BETA1-run-${{ github.run_number }}
           path: |
-            out/RP2-UT-VERIFIED-boot_a-run-${{ github.run_number }}.img
+            out/RP2-UT-24.04-BETA1-boot_a.img
             out/system.img
             out/device_aura.tar.xz
+            out/FLASH-BETA1-SLOT-A.cmd
+            out/XDA-BETA1-README.txt
+            out/XDA-BETA1-SHA256.txt
             out/BOOT-CMDLINE.txt
             out/VERIFIED-BOOT-SHA256.txt
             out/SYSTEM-SHA256.txt
@@ -174,3 +246,16 @@ jobs:
           echo "=== output tree ==="
           find out -maxdepth 2 -type f -printf '%p %k KiB\n' | sort || true
           df -h /
+
+      # actions/cache only saves its new key after a successful job. During
+      # bring-up that made each failed compiler experiment fall back to the last
+      # successful cache and repeat a large amount of work. Preserve partial
+      # kernel/toolchain progress after a failure under this run's immutable key.
+      - name: Save partial Halium cache after failure
+        if: failure()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build
+            workdir/downloads
+          key: rp2-halium-r365631c-lineage22.2-v1-${{ github.run_number }}
