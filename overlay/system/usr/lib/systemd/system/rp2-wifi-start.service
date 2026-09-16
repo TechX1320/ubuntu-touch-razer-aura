@@ -1,0 +1,10 @@
+[Unit]
+Description=Razer Phone 2 built-in qcacld Wi-Fi activation
+After=lxc-android-config.service NetworkManager.service
+Wants=lxc-android-config.service NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /usr/libexec/rp2-wifi-start
+RemainAfterExit=yes
+TimeoutStartSec=100
