@@ -1,8 +1,0 @@
-aura:
-  PrettyName: Razer Phone 2
-  DeviceType: phone
-  GridUnit: 21
-  SupportedOrientations:
-    - Portrait
-    - Landscape
-    - InvertedLandscape
