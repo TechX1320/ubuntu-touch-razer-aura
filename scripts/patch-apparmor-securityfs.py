@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Integrate the UBports 4.9 AppArmor tree with Lineage's Qualcomm securityfs.
+"""Adapt the UBports 4.9 AppArmor tree to Lineage's Qualcomm 4.9 APIs.
 
 UBports' reference integration commit was made against an older 4.9 tree.
-Lineage's sdm845 tree has later Qualcomm/VFS changes (notably lookup_one_len2()
-and current_time()).  Add only the three securityfs helpers required by the
-Zesty AppArmor backport while preserving those Lineage changes.
+Lineage's sdm845 tree has later Qualcomm/VFS and AF_UNIX changes (notably
+lookup_one_len2(), current_time(), and lockdep subclasses for nested UNIX socket
+state locks). Add only the compatibility glue required by the Zesty AppArmor
+backport while preserving the newer Lineage behavior.
 """
 from pathlib import Path
 import argparse
@@ -179,10 +180,36 @@ def patch_inode(path: Path) -> None:
     path.write_text(text)
 
 
+def patch_af_unix(path: Path) -> None:
+    """Use the lockdep subclass required by Lineage's newer AF_UNIX API."""
+    text = path.read_text()
+    replacements = (
+        ("unix_state_lock_nested(sk2);",
+         "unix_state_lock_nested(sk2, U_LOCK_SECOND);"),
+        ("unix_state_lock_nested(sk1);",
+         "unix_state_lock_nested(sk1, U_LOCK_SECOND);"),
+    )
+
+    new_counts = [text.count(new) for _, new in replacements]
+    if new_counts == [1, 1]:
+        return
+    if any(new_counts):
+        raise ValueError("AppArmor af_unix nested-lock adaptation is partial")
+
+    for old, _ in replacements:
+        if text.count(old) != 1:
+            raise ValueError(f"AppArmor af_unix nested-lock anchor changed: {old}")
+
+    for old, new in replacements:
+        text = text.replace(old, new, 1)
+    path.write_text(text)
+
+
 def verify(root: Path) -> None:
     header = (root / "include/linux/security.h").read_text()
     inode = (root / "security/inode.c").read_text()
     apparmorfs = (root / "security/apparmor/apparmorfs.c").read_text()
+    af_unix = (root / "security/apparmor/af_unix.c").read_text()
     kconfig = (root / "security/apparmor/Kconfig").read_text()
 
     checks = {
@@ -192,6 +219,8 @@ def verify(root: Path) -> None:
         "config SECURITY_APPARMOR_UNCONFINED_INIT": kconfig,
         "lookup_one_len2(name, mount, parent": inode,
         "current_time(inode)": inode,
+        "unix_state_lock_nested(sk2, U_LOCK_SECOND);": af_unix,
+        "unix_state_lock_nested(sk1, U_LOCK_SECOND);": af_unix,
     }
     missing = [needle for needle, haystack in checks.items() if needle not in haystack]
     if missing:
@@ -208,8 +237,9 @@ def main() -> None:
     if not args.check:
         patch_header(root / "include/linux/security.h")
         patch_inode(root / "security/inode.c")
+        patch_af_unix(root / "security/apparmor/af_unix.c")
     verify(root)
-    print("PASS: RP2 AppArmor/securityfs integration is present")
+    print("PASS: RP2 AppArmor/Lineage 4.9 compatibility integration is present")
 
 
 if __name__ == "__main__":
