@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+
+log() {
+    echo "rp2-wifi-start: $*"
+}
+
+if [ -e /sys/class/net/wlan0 ]; then
+    log "wlan0 already exists; nothing to do"
+    exit 0
+fi
+
+# qcacld-3.0 is built into the Lineage kernel. Its module_init creates
+# /dev/wlan as a small state-control character device; writing ON asks the
+# in-tree driver to call hdd_driver_load(). The stock Android 9 qca_cld3_wlan.ko
+# must not be forced in because its module ABI does not match this kernel.
+i=0
+while [ ! -c /dev/wlan ] && [ "$i" -lt 60 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ ! -c /dev/wlan ]; then
+    log "ERROR: /dev/wlan did not appear"
+    exit 1
+fi
+
+# The platform/firmware side is asynchronous. This is the same readiness marker
+# used by the successful physical-device bring-up test. If the marker is missed,
+# still attempt activation after the bounded wait rather than hanging boot.
+i=0
+while [ "$i" -lt 45 ]; do
+    if dmesg 2>/dev/null | grep -q "icnss: WLAN FW is ready"; then
+        log "ICNSS firmware is ready"
+        break
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ "$i" -ge 45 ]; then
+    log "ICNSS readiness marker not observed; attempting activation anyway"
+fi
+
+log "requesting in-tree qcacld activation through /dev/wlan"
+printf 'ON\n' > /dev/wlan
+
+i=0
+while [ ! -e /sys/class/net/wlan0 ] && [ "$i" -lt 30 ]; do
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ ! -e /sys/class/net/wlan0 ]; then
+    log "ERROR: wlan0 did not appear after activation request"
+    exit 1
+fi
+
+log "wlan0 is present"
+exit 0
