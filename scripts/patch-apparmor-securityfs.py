@@ -189,7 +189,7 @@ def verify(root: Path) -> None:
         HEADER_MARKER: header,
         INODE_MARKER: inode,
         "static ssize_t query_label": apparmorfs,
-        "CONFIG_SECURITY_APPARMOR_UNCONFINED_INIT": kconfig,
+        "config SECURITY_APPARMOR_UNCONFINED_INIT": kconfig,
         "lookup_one_len2(name, mount, parent": inode,
         "current_time(inode)": inode,
     }
