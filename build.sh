@@ -23,6 +23,11 @@ fi
 
 KERNEL_DIR="$BUILD_DIR/downloads/android_kernel_razer_sdm845"
 DEFCONFIG="$KERNEL_DIR/arch/arm64/configs/aura_defconfig"
+
+# Ubuntu Touch requires more than merely enabling the old in-tree AppArmor on
+# Linux 4.9. Apply the pinned UBports-documented Zesty/4.10 AppArmor backport
+# and query_label forward-port before changing the defconfig or Binder.
+bash scripts/apply-ubports-apparmor.sh "$KERNEL_DIR"
 python3 scripts/patch-aura-defconfig.py "$DEFCONFIG"
 python3 scripts/patch-binder-secctx.py "$KERNEL_DIR/drivers/android/binder.c"
 
@@ -57,6 +62,7 @@ echo "PASS: permanent RP2 Wi-Fi startup and deviceinfo are packaged in device ta
 
 # Check source survived the build helper and verify the *packaged* kernel below;
 # a source marker alone would not detect a stale incremental-cache artifact.
+bash scripts/apply-ubports-apparmor.sh "$KERNEL_DIR" --check
 python3 scripts/patch-binder-secctx.py "$KERNEL_DIR/drivers/android/binder.c" --check
 CONFIG="$BUILD_DIR/downloads/KERNEL_OBJ/.config"
 if [[ ! -f "$CONFIG" ]]; then
